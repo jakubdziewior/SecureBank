@@ -182,28 +182,53 @@ Uruchomiono `npm run test:sessions` po wgraniu migracji `supabase/migrations/z6_
 
 ## Lista endpointów API aplikacji (K3)
 
-| Endpoint | Metoda | Rola | Gdzie w kodzie | Cel |
-| :--- | :--- | :--- | :--- | :--- |
-| `/auth/v1/signup` | POST | anon | `src/screens/LoginScreen.tsx:256` | Rejestracja |
-| `/auth/v1/token?grant_type=password` | POST | anon | `src/screens/LoginScreen.tsx:275`, `:311`; `src/components/SettingsModal.tsx:398` | Logowanie hasłem, potwierdzenie obecnego hasła |
-| `/auth/v1/token?grant_type=refresh_token` | POST | anon + token odświeżania | supabase-js, `autoRefreshToken` (`src/services/supabase.ts:142`) | Odświeżenie pary tokenów |
-| `/auth/v1/logout?scope=local\|others\|global` | POST | użytkownik | `App.tsx:220`, `App.tsx:277`; `src/components/SettingsModal.tsx:417`; `src/services/sessions.ts` | Zakończenie sesji |
-| `/auth/v1/user` | GET / PUT | użytkownik | `mfa.listFactors` (`src/services/mfa.ts:80`); `updateUser` (`src/components/SettingsModal.tsx:408`) | Dane użytkownika i faktory, zmiana hasła |
-| `/auth/v1/factors` | POST | użytkownik | `src/services/mfa.ts:99` | Rejestracja TOTP |
-| `/auth/v1/factors/{id}/challenge`, `/verify` | POST | użytkownik | `src/services/mfa.ts:111` | Weryfikacja kodu TOTP |
-| `/auth/v1/factors/{id}` | DELETE | użytkownik | `src/services/mfa.ts:95`, `:126` | Wyłączenie TOTP |
-| `/auth/v1/health` | GET | anon | `src/services/certificatePinning.ts:163` | Test kanału TLS i przypinania |
-| `/rest/v1/profiles` | GET | użytkownik (RLS) | `src/screens/HomeScreen.tsx:56` | Profil |
-| `/rest/v1/accounts` | GET | użytkownik (RLS) | `src/screens/HomeScreen.tsx:82` | Rachunek i saldo |
-| `/rest/v1/transactions` | GET | użytkownik (RLS) | `src/screens/HomeScreen.tsx:102` | Historia przelewów (wychodzące i przychodzące) |
-| `/rest/v1/rpc/resolve_login` | POST | anon | `src/services/login.ts:9` | Limit prób i rozwiązanie loginu na e-mail |
-| `/rest/v1/rpc/pin_status` | POST | użytkownik | `src/services/accountPin.ts:37` | Czy PIN jest ustawiony, wersja |
-| `/rest/v1/rpc/verify_pin` | POST | użytkownik | `src/services/accountPin.ts:45` | Potwierdzenie PIN-u na nowym urządzeniu |
-| `/rest/v1/rpc/set_pin` | POST | użytkownik | `src/services/accountPin.ts:53` | Ustawienie lub zmiana PIN-u |
-| `/rest/v1/rpc/set_daily_limit` | POST | użytkownik | `src/services/accountLimits.ts` | Zmiana dziennego limitu (podwyższenie z PIN-em) |
-| `/rest/v1/rpc/execute_transfer` | POST | użytkownik | `src/services/transfers.ts` | Przelew z PIN-em i kluczem idempotencji |
-| `/rest/v1/rpc/my_sessions` | POST | użytkownik | `src/services/sessions.ts:12` | Lista aktywnych sesji |
-| ~~`/rest/v1/rpc/lookup_email_by_client_number`~~ | POST | anon | usunięte (`72c1dee:src/screens/LoginScreen.tsx:319`) | Zastąpione przez `resolve_login` |
+Rozszerzona macierz dostępu po stronie serwera dla wszystkich endpointów Auth, PostgREST i RPC z podziałem na role (`anon`, `authenticated aal1/aal2`, `is_admin()`) oraz wynik weryfikacji funkcji w [`supabase/schema.sql`](../supabase/schema.sql):
+
+* **`authenticated (aal1* / aal2)`** oznacza zalogowanego użytkownika z aktywną sesją w `auth.sessions` (`session_active()`): przy wyłączonym 2FA wystarcza `aal1`, natomiast przy zweryfikowanym czynniku TOTP polityka `mfa_satisfied()` (`supabase/schema.sql:182`) wymaga poziomu `aal2` (`aal1` jest blokowane).
+
+| Endpoint | Metoda | Kto może wywołać | Egzekwowanie po stronie serwera | Gdzie w kodzie | Cel |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `/auth/v1/signup` | POST | `anon` | GoTrue (`apikey`); trigger `handle_new_user` zawsze nadaje `role = 'client'` | `src/screens/LoginScreen.tsx:256` | Rejestracja |
+| `/auth/v1/token?grant_type=password` | POST | `anon` | GoTrue (e-mail + hasło); w aplikacji poprzedzone `resolve_login` | `src/screens/LoginScreen.tsx:275`, `:311`; `src/components/SettingsModal.tsx:398` | Logowanie hasłem, potwierdzenie obecnego hasła |
+| `/auth/v1/token?grant_type=refresh_token` | POST | `anon` (posiadacz ważnego `refresh_token`) | GoTrue (jednorazowa rotacja tokenu) | supabase-js, `autoRefreshToken` (`src/services/supabase.ts:142`) | Odświeżenie pary tokenów |
+| `/auth/v1/logout?scope=local\|others\|global` | POST | `authenticated` (`aal1` / `aal2`) | GoTrue (ważny Bearer JWT; usuwa wiersze `auth.sessions`) | `App.tsx:220`, `App.tsx:277`; `src/components/SettingsModal.tsx:417`; `src/services/sessions.ts:26` | Zakończenie sesji |
+| `/auth/v1/user` | GET / PUT | `authenticated` (`GET`: `aal1`/`aal2`; `PUT` hasło: w aplikacji po reautoryzacji) | GoTrue (ważny Bearer JWT; modyfikuje wyłącznie konto z `sub`) | `mfa.listFactors` (`src/services/mfa.ts:80`); `updateUser` (`src/components/SettingsModal.tsx:408`) | Dane użytkownika i faktory, zmiana hasła |
+| `/auth/v1/factors` | POST | `authenticated` (`aal1` / `aal2`) | GoTrue (ważny Bearer JWT; tworzy faktor dla `sub`) | `src/services/mfa.ts:99` | Rejestracja TOTP |
+| `/auth/v1/factors/{id}/challenge`, `/verify` | POST | `authenticated` (`aal1` / `aal2`) | GoTrue (kod TOTP podnosi sesję do `aal2`) | `src/services/mfa.ts:111` | Weryfikacja kodu TOTP |
+| `/auth/v1/factors/{id}` | DELETE | `authenticated` (`aal2` dla zweryfikowanego faktora; `aal1` przy porządkowaniu niezweryfikowanego) | GoTrue (usuwa wyłącznie faktor własnego konta) | `src/services/mfa.ts:95`, `:126` | Wyłączenie / reset niezweryfikowanego TOTP |
+| `/auth/v1/health` | GET | `anon` | GoTrue (`apikey`) | `src/services/certificatePinning.ts:190` | Test kanału TLS i przypinania |
+| `/rest/v1/profiles` | GET | `authenticated (aal1* / aal2)` (własny wiersz), `is_admin()` (wszystkie) | RLS `profiles_select_own` (`auth.uid() = id OR is_admin()`) + `RESTRICTIVE mfa_satisfied()`; `REVOKE INSERT, UPDATE, DELETE` | `src/screens/HomeScreen.tsx:57` | Profil (bez kolumny `pesel`) |
+| `/rest/v1/accounts` | GET | `authenticated (aal1* / aal2)` (własny rachunek), `is_admin()` (wszystkie) | RLS `accounts_select_own` (`auth.uid() = user_id OR is_admin()`) + `RESTRICTIVE mfa_satisfied()`; `REVOKE INSERT, UPDATE, DELETE` | `src/screens/HomeScreen.tsx:83` | Rachunek i saldo |
+| `/rest/v1/transactions` | GET | `authenticated (aal1* / aal2)` (nadawca/odbiorca), `is_admin()` (wszystkie) | RLS `transactions_select_own` / `_incoming` + `RESTRICTIVE mfa_satisfied()`; `REVOKE INSERT, UPDATE, DELETE` | `src/screens/HomeScreen.tsx:103` | Historia przelewów (wychodzące i przychodzące) |
+| `/rest/v1/audit_logs` | GET / POST | `GET`: wyłącznie `is_admin()` z `mfa_satisfied()`; `POST`: `authenticated (aal1* / aal2)` | `SELECT`: `is_admin()`; `INSERT`: `auth.uid() IS NOT NULL` + `mfa_satisfied()` (brak `REVOKE INSERT` — uwaga do Z8) | brak wywołań z klienta (zapis z RPC) | Dziennik zdarzeń bezpieczeństwa |
+| `/rest/v1/user_pins`, `/rest/v1/login_attempts` | — | `brak` (zablokowane przez API także dla `is_admin()`) | RLS włączone bez polityk + `REVOKE ALL FROM anon, authenticated` (`schema.sql:228`, `:556`) | brak dostępu przez PostgREST | Skróty bcrypt PIN-ów i liczniki logowań |
+| `/rest/v1/rpc/resolve_login` | POST | `anon`, `authenticated` | `GRANT EXECUTE TO anon, authenticated`; weryfikacja hasła `crypt()` przed zwrotem e-maila i blokada po 5 błędach | `src/services/login.ts:9` | Limit prób i rozwiązanie loginu na e-mail |
+| `/rest/v1/rpc/pin_status` | POST | `authenticated (aal1* / aal2)` | `REVOKE FROM PUBLIC, anon`; `auth.uid() IS NOT NULL AND mfa_satisfied()`; czyta tylko `user_id = auth.uid()` | `src/services/accountPin.ts:37` | Czy PIN jest ustawiony, wersja |
+| `/rest/v1/rpc/verify_pin` | POST | `authenticated (aal1* / aal2)` | `REVOKE FROM PUBLIC, anon`; `auth.uid() IS NOT NULL AND mfa_satisfied()`; filtr `user_id = auth.uid()` | `src/services/accountPin.ts:45` | Potwierdzenie PIN-u na nowym urządzeniu |
+| `/rest/v1/rpc/set_pin` | POST | `authenticated (aal1* / aal2)` + obecny PIN lub hasło `<= 15 min` | `REVOKE FROM PUBLIC, anon`; `auth.uid() IS NOT NULL AND mfa_satisfied()` + `verify_pin` / `recent_password_login()` | `src/services/accountPin.ts:53` | Ustawienie lub zmiana PIN-u |
+| `/rest/v1/rpc/set_daily_limit` | POST | `authenticated (aal1* / aal2)` (+ PIN przy podniesieniu limitu) | `REVOKE FROM PUBLIC, anon`; `auth.uid() IS NOT NULL AND mfa_satisfied()`; aktualizuje `WHERE user_id = auth.uid()` | `src/services/accountLimits.ts:31` | Zmiana dziennego limitu |
+| `/rest/v1/rpc/execute_transfer` | POST | `authenticated (aal1* / aal2)` + PIN + aktywne konto (`!is_blocked`) | `REVOKE FROM PUBLIC, anon`; `auth.uid() IS NOT NULL AND mfa_satisfied()`; `verify_pin`, `request_id`, `WHERE user_id = auth.uid()` | `src/services/transfers.ts:42` | Przelew z PIN-em i kluczem idempotencji |
+| `/rest/v1/rpc/my_sessions` | POST | `authenticated (aal1* / aal2)` | `REVOKE FROM PUBLIC, anon`; `auth.uid() IS NOT NULL AND mfa_satisfied()`; filtr `s.user_id = auth.uid()` | `src/services/sessions.ts:12` | Lista aktywnych sesji |
+| ~~`/rest/v1/rpc/lookup_email_by_client_number`~~ | POST | usunięte | `DROP FUNCTION` w `supabase/migrations/z6_sesje.sql:33` | usunięte (`72c1dee:src/screens/LoginScreen.tsx:319`) | Zastąpione przez `resolve_login` |
+
+### Weryfikacja funkcji `SECURITY DEFINER` i polityk w `supabase/schema.sql`
+
+| Funkcja / element (`supabase/schema.sql`) | Tryb wykonania | `SET search_path = ''` | `REVOKE` / `GRANT` | Sprawdzenie `auth.uid()` i `mfa_satisfied()` | Ocena przed Z8 |
+| :--- | :---: | :---: | :--- | :--- | :--- |
+| `is_admin()` (`:54`) | `SECURITY DEFINER` | brak | domyślne (`PUBLIC` może wywołać) | sprawdza `profiles.id = auth.uid() AND role = 'admin'` (bez `mfa_satisfied()` w samej funkcji, wywołująca polityka `RESTRICTIVE` sprawdza `mfa_satisfied()`) | **Do utwardzenia w Z8:** dodać `SET search_path = ''` i `REVOKE FROM PUBLIC, anon` |
+| `build_nrb(TEXT)` (`:101`) | `SECURITY INVOKER` | tak | domyślne | nie dotyczy (czysta funkcja obliczeniowa `IMMUTABLE`) | OK |
+| `handle_new_user()` (`:119`) | `SECURITY DEFINER` (trigger) | brak | funkcja triggera na `auth.users` | używa `new.id`; wymusza `role = 'client'` | **Do utwardzenia w Z8:** dodać `SET search_path = ''` |
+| `session_active()` (`:170`) | `SECURITY DEFINER` | tak | `REVOKE PUBLIC, anon; GRANT authenticated` | sprawdza `s.user_id = auth.uid()` i `session_id` z JWT | OK |
+| `mfa_satisfied()` (`:182`) | `SECURITY DEFINER` | tak | brak jawnego `REVOKE` | wywołuje `session_active()` i sprawdza `aal2` / `auth.mfa_factors` dla `auth.uid()` | **Drobne do Z8:** dodać `REVOKE ALL FROM PUBLIC, anon; GRANT TO authenticated` (obecnie `anon` i tak dostaje `false`) |
+| `recent_password_login(INT)` (`:230`) | `SECURITY DEFINER` | tak | `REVOKE PUBLIC, anon` (wewnętrzna) | czyta `amr` z JWT bieżącej sesji | OK |
+| `pin_status()` (`:241`) | `SECURITY DEFINER` | tak | `REVOKE PUBLIC, anon; GRANT authenticated` | tak: `auth.uid() IS NULL OR NOT public.mfa_satisfied()` | OK |
+| `verify_pin(TEXT)` (`:254`) | `SECURITY DEFINER` | tak | `REVOKE PUBLIC, anon; GRANT authenticated` | tak: `auth.uid() IS NULL OR NOT public.mfa_satisfied()` | OK |
+| `set_pin(TEXT, TEXT)` (`:279`) | `SECURITY DEFINER` | tak | `REVOKE PUBLIC, anon; GRANT authenticated` | tak: `auth.uid() IS NULL OR NOT public.mfa_satisfied()` + PIN / `recent_password_login()` | OK |
+| `set_daily_limit(NUMERIC, TEXT)` (`:324`) | `SECURITY DEFINER` | tak | `REVOKE PUBLIC, anon; GRANT authenticated` | tak: `auth.uid() IS NULL OR NOT public.mfa_satisfied()` + `WHERE user_id = auth.uid()` | OK |
+| `execute_transfer(...)` (`:397`) | `SECURITY DEFINER` | tak | `REVOKE PUBLIC, anon; GRANT authenticated` | tak: `auth.uid() IS NULL OR NOT public.mfa_satisfied()` + `WHERE user_id = auth.uid()` + `verify_pin()` | OK |
+| `resolve_login(TEXT, TEXT)` (`:558`) | `SECURITY DEFINER` | tak | `REVOKE PUBLIC; GRANT anon, authenticated` | celowo bez `auth.uid()`/`mfa_satisfied()` (pre-auth); e-mail tylko po poprawnym haśle | OK |
+| `my_sessions()` (`:629`) | `SECURITY DEFINER` | tak | `REVOKE PUBLIC, anon; GRANT authenticated` | tak: `auth.uid() IS NULL OR NOT public.mfa_satisfied()` + `s.user_id = auth.uid()` | OK |
+| Tabela `audit_logs` (`:43`, `:93`, `:212`) | RLS | — | brak `REVOKE INSERT` | `SELECT` wymaga `is_admin()`; `INSERT` wymaga tylko `auth.uid() IS NOT NULL` i `mfa_satisfied()` | **Do sprawdzenia w Z8:** każdy użytkownik z ważną sesją może dopisać wpis przez `/rest/v1/audit_logs` (odebrać `INSERT` przez `REVOKE`, zostawić zapis wyłącznie z RPC) |
 
 ### Przegląd danych wysyłanych do sieci (Jakub Dziewior)
 
