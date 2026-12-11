@@ -1,0 +1,101 @@
+# Raport: backend i API — SecureBank
+
+| Pole | Wartość |
+| :--- | :--- |
+| **Aplikacja** | SecureBank, `com.securebank.app` (React Native, Expo SDK 58, TypeScript) |
+| **Backend** | Supabase: Auth (GoTrue), PostgREST, PostgreSQL z Row Level Security (`zxkkowtalnfmdjcmidmp.supabase.co`) |
+| **Obszar** | OWASP API Security Top 10 (2023), OWASP MASVS (`MASVS-AUTH-1`, `MASVS-AUTH-2`, `MASVS-NETWORK`) |
+| **Stan bazowy („u nas teraz”)** | stan po Z7 (przed migracją Z8 — wyniki `12/14 PASS` w [`docs/testy/idor/wyniki/przed-migracja-anon.txt`](testy/idor/wyniki/przed-migracja-anon.txt)) |
+| **Stan po poprawkach („docelowo”)** | wdrożone [`supabase/migrations/z8_kontrola_dostepu.sql`](../supabase/migrations/z8_kontrola_dostepu.sql), [`supabase/schema.sql`](../supabase/schema.sql), [`scripts/idor-check.mjs`](../scripts/idor-check.mjs), [`scripts/api-audit.mjs`](../scripts/api-audit.mjs) i kontrola CI |
+| **Testy i dowody** | `npm run test:api` (`7/7 PASS`), `npm run test:idor` (testy anonimowe `X1`–`X4` na żywo: `14/14 PASS`), sondy błędów/OpenAPI/blokady logowania na żywo, skan paczki release Androida (`737` modułów), `npm run test:network -- --live` (`11/11 PASS`) |
+
+Źródła:
+
+* **[OWASP-API]** OWASP API Security Top 10 (2023): `API1` BOLA, `API2` Broken Authentication, `API3` Broken Object Property Level Authorization, `API4` Unrestricted Resource Consumption, `API5` Broken Function Level Authorization, `API6` Unrestricted Access to Sensitive Business Flows, `API8` Security Misconfiguration, `API9` Improper Inventory Management
+* **[SB-RLS]** Supabase Documentation, *Row Level Security*: <https://supabase.com/docs/guides/database/postgres/row-level-security>
+* **[PG-SECDEF]** PostgreSQL Documentation, *Writing `SECURITY DEFINER` Functions Safely* (`SET search_path`)
+* **[MASVS]** OWASP MASVS v2 / OWASP MASTG
+
+---
+
+## 1.1 Mapa endpointów
+
+Źródła sprawdzone przy tworzeniu inwentaryzacji:
+
+1. **Kod backendu (`supabase/schema.sql`, `supabase/migrations/z6_sesje.sql`, `supabase/migrations/z8_kontrola_dostepu.sql`)**: 6 tabel w schemacie `public` (`profiles`, `accounts`, `transactions`, `audit_logs`, `user_pins`, `login_attempts`) oraz 13 funkcji PL/pgSQL (w tym 7 wywoływanych przez RPC i 1 trigger).
+2. **Wywołania z aplikacji (`src/`, `App.tsx`)**: 19 aktywnych ścieżek w GoTrue Auth, PostgREST i RPC, wszystkie kierowane przez `securePinnedFetch`.
+3. **Dokumentacja / schemat OpenAPI PostgREST (`GET /rest/v1/`)**: sonda na żywo z kluczem `anon` zwróciła `HTTP 401` (`Only the service_role API key can be used for this endpoint.`) — schemat OpenAPI nie jest wystawiony publicznie.
+4. **Ruch z zajęć 7 (`docs/testy/mitm/z7-release/`)**: potwierdzony brak dodatkowych domen API i nieudokumentowanych endpointów.
+
+> Oznaczenie **`authenticated (aal1* / aal2)`**: użytkownik z ważnym JWT i aktywną sesją w `auth.sessions` (`session_active()`). Przy braku włączonego 2FA akceptowany jest `aal1`; gdy konto ma zweryfikowany faktor TOTP, polityka `mfa_satisfied()` (`supabase/schema.sql:183`) wymaga `aal2`.
+
+| Endpoint | Metoda | Kto może wywołać | Czyje dane | Skąd ID użytkownika | Problem (stan bazowy / rezydualny) | Decyzja i źródło |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `/auth/v1/signup` | POST | `anon` (`apikey`) | Tworzone konto własne | Generowane przez GoTrue (`auth.users.id`); metadane w `handle_new_user` | Przed Z8: `handle_new_user()` przyjmował z metadanych dowolny `client_number` i `account_number` bez walidacji oraz nie miał `SET search_path = ''`; ponadto `pesel` zapisuje się w `raw_user_meta_data` | D5: walidacja formatu `\d{8}`, prefiksu `10500099` + MOD 97 i `SET search_path = ''` (`supabase/schema.sql:121`); wymuszone `role = 'client'` |
+| `/auth/v1/token?grant_type=password` | POST | `anon` (znajomość e-maila i hasła) | Sesja logowanego użytkownika | Weryfikacja w `auth.users` | Wywołanie bezpośrednie poza aplikacją pomija `resolve_login` (działa tylko limit IP Supabase `150 / 5 min`) | Limit konta po stronie aplikacji przez `resolve_login` (`supabase/schema.sql:563`); docelowo Auth Password Hook ([OWASP-API] `API4`) |
+| `/auth/v1/token?grant_type=refresh_token` | POST | `anon` (posiadacz `refresh_token`) | Sesja właściciela tokenu | Powiązanie w `auth.sessions` | Tokeny `v1` w hostowanym Supabase nie unieważniały sesji `R2` przy reuse (`A2`–`A3` w Z6) | Rotacja jednorazowa włączona + natychmiastowe odcięcie przez `session_active()` przy wylogowaniu |
+| `/auth/v1/logout?scope=local\|others\|global` | POST | `authenticated` (`aal1` / `aal2`) | Własne sesje użytkownika | `sub` i `session_id` z podpisanego JWT | Brak problemu po Z6 | `session_active()` sprawdza istnienie wiersza `auth.sessions` (`supabase/schema.sql:171`) |
+| `/auth/v1/user` | GET / PUT | `authenticated` (`aal1` / `aal2`) | Własne konto Auth | `sub` z podpisanego JWT | W odpowiedzi `GET`/`PUT` zwraca `user_metadata` z `pesel` (dane własne); nie wpływa na `profiles.role` ani `is_admin()` (`I21`) | D7: zmiana `user_metadata.role` nie daje uprawnień admina (`is_admin()` czyta `public.profiles`) |
+| `/auth/v1/factors`, `/challenge`, `/verify`, `DELETE /factors/{id}` | POST / DELETE | `authenticated` (`DELETE` zweryfikowanego faktora wymaga `aal2`) | Własne faktory MFA | `sub` z podpisanego JWT | Limit IP po stronie GoTrue (`15/min`) | Brak dodatkowych zmian; wymagane `aal2` do zdjęcia 2FA ([OWASP-API] `API2`) |
+| `/auth/v1/health` | GET | `anon` (`apikey`) | Brak danych użytkownika (status usługi) | — | Brak | Używane przez test kanału TLS (`src/services/certificatePinning.ts:190`) |
+| `/auth/v1/admin/users` | GET | wyłącznie `service_role` | — | — | Testowane z tokenem klienta i `anon` | Odmowa `HTTP 403 not_admin` (`I20`, próba na żywo) |
+| `/rest/v1/` (OpenAPI / Swagger) | GET | wyłącznie `service_role` | Schemat bazy | — | Sprawdzone w Z8: czy `anon` widzi schemat | Zwraca `HTTP 401 Invalid API key` dla `anon` ([OWASP-API] `API9`) |
+| `/rest/v1/profiles` | GET (zapisy zablokowane) | `authenticated (aal1* / aal2)`, `is_admin()` | Własny wiersz (`auth.uid() = id`) lub wszystkie dla `is_admin()` | `auth.uid()` z JWT (nigdy z parametru) | Przed Z8: `anon` miał domyślny `SELECT` (0 wierszy przez RLS), brak jawnego `REVOKE`. Rezydualnie: bezpośrednie `?select=*` zwraca własny `pesel` mimo pominięcia w `HomeScreen.tsx:59` (`API3`) | D4 + D7: `REVOKE ALL FROM anon`, `REVOKE INSERT, UPDATE, DELETE` (`supabase/schema.sql:548-551`), polityki RLS (`:70`, `:200`); `pesel` w planie dalszego ograniczenia kolumnowego |
+| `/rest/v1/accounts` | GET (zapisy zablokowane) | `authenticated (aal1* / aal2)`, `is_admin()` | Własny rachunek (`auth.uid() = user_id`) lub wszystkie dla `is_admin()` | `auth.uid()` z JWT | Przed Z8: `anon` miał prawo `SELECT` (0 wierszy przez RLS) | D4: `REVOKE ALL FROM anon`, `REVOKE INSERT, UPDATE, DELETE` (`supabase/schema.sql:549-551`), RLS `:79`, `:205` ([OWASP-API] `API1`) |
+| `/rest/v1/transactions` | GET (zapisy zablokowane) | `authenticated (aal1* / aal2)`, `is_admin()` | Przelewy własne (nadawca albo odbiorca) lub wszystkie dla `is_admin()` | `auth.uid()` z JWT | Przed Z8: `anon` miał prawo `SELECT` (0 wierszy przez RLS) | D4: `REVOKE ALL FROM anon`, `REVOKE INSERT, UPDATE, DELETE` (`supabase/schema.sql:382`, `:551`), RLS `:83`, `:210`, `:385` ([OWASP-API] `API1`) |
+| `/rest/v1/audit_logs` | GET (zapisy przez API zablokowane) | `SELECT`: wyłącznie `is_admin()` + `mfa_satisfied()`; zapis tylko z RPC | Dziennik zdarzeń systemu | Wpisy z RPC używają `auth.uid()` | **Wykryte w Z8:** otwarta polityka `audit_logs_insert_all` (`auth.uid() IS NOT NULL`) i brak `REVOKE INSERT` pozwalały klientowi dopisywać wpisy w imieniu innego `user_id` (`API1` / Repudiation) | D1: usunięto `audit_logs_insert_all` i dodano `REVOKE INSERT, UPDATE, DELETE FROM anon, authenticated` (`supabase/migrations/z8_kontrola_dostepu.sql:19-20`, `supabase/schema.sql:550`) |
+| `/rest/v1/user_pins`, `/rest/v1/login_attempts` | brak | `brak` (zablokowane przez API także dla `authenticated` i `is_admin()`) | Wewnętrzny stan PIN i blokady logowania | — | Brak problemu | RLS bez polityk + `REVOKE ALL FROM anon, authenticated` (`supabase/schema.sql:228`, `:561`) |
+| `/rest/v1/rpc/resolve_login` | POST | `anon`, `authenticated` | Rozwiązuje e-mail wyłącznie po poprawnym haśle | Parametr `p_login` + weryfikacja hasła w `auth.users` | Zwraca `attempts_left` / `locked` | Jednolita odpowiedź i blokada po 5 błędach (`900 s`) także dla nieistniejącego konta (`supabase/schema.sql:563`) |
+| `/rest/v1/rpc/pin_status`, `verify_pin`, `set_pin` | POST | `authenticated (aal1* / aal2)` | Stan / weryfikacja / zmiana własnego PIN-u | `auth.uid()` z JWT | Brak problemu | `REVOKE FROM PUBLIC, anon`, strażnik `auth.uid() IS NULL OR NOT mfa_satisfied()`, `set_pin` wymaga starego PIN-u lub świeżego logowania hasłem (`<= 15 min`) |
+| `/rest/v1/rpc/set_daily_limit` | POST | `authenticated (aal1* / aal2)` (+ PIN przy podniesieniu) | Limit własnego rachunku | `auth.uid()` z JWT | Brak parametru `user_id`; dozwolone tylko wartości z białej listy | `REVOKE FROM PUBLIC, anon`, `WHERE user_id = auth.uid()`, weryfikacja PIN w tej samej transakcji (`supabase/schema.sql:324`) |
+| `/rest/v1/rpc/execute_transfer` | POST | `authenticated (aal1* / aal2)` + PIN + `!is_blocked` | Obciąża wyłącznie własny rachunek nadawcy | `auth.uid()` z JWT | Brak parametru rachunku nadawcy | `REVOKE FROM PUBLIC, anon`, `verify_pin`, blokada `FOR UPDATE`, limit dzienny, idempotencja `request_id` (`supabase/schema.sql:397`, [OWASP-API] `API6`) |
+| `/rest/v1/rpc/my_sessions` | POST | `authenticated (aal1* / aal2)` | Własne aktywne sesje z `auth.sessions` | `auth.uid()` z JWT | Brak problemu | `REVOKE FROM PUBLIC, anon`, filtr `WHERE s.user_id = auth.uid()` (`supabase/schema.sql:629`) |
+| `/rest/v1/rpc/is_admin`, `mfa_satisfied`, `session_active` | — (funkcje pomocnicze) | `authenticated` (w praktyce wywoływane przez polityki RLS) | Logika autoryzacji własnego `auth.uid()` | `auth.uid()` z JWT | **Wykryte w Z8:** przed migracją `is_admin()` nie miała `SET search_path = ''`, a `is_admin()` i `mfa_satisfied()` miały `EXECUTE` dla `PUBLIC`/`anon` (`X4` FAIL) | D2 + D3: `SET search_path = ''`, `STABLE`, `REVOKE ALL FROM PUBLIC, anon` (`supabase/schema.sql:54-68`, `:195-198`; test `X4` PASS) |
+| ~~`/rest/v1/rpc/lookup_email_by_client_number`~~ | POST | usunięte | — | — | Usunięte w Z6 (`z6_sesje.sql:33`) | Potwierdzone `HTTP 404` w `npm run test:sessions` (`L1`) ([OWASP-API] `API9`) |
+
+---
+
+## 1.2 Macierz autoryzacji
+
+### Narzędzia i sposób weryfikacji
+
+1. **Skrypt `scripts/idor-check.mjs` (`npm run test:idor`)** — automatyczna macierz obejmująca 14 testów anonimowych (`X1`–`X4`) oraz 23 testy między kontami (`I1`–`I23`: Token A, Token B, zapis `role`, manipulacja JWT, dodatkowe parametry RPC).
+2. **Sondy `fetch` na żywo na `zxkkowtalnfmdjcmidmp.supabase.co`** — weryfikacja odpowiedzi błędów PostgREST/Auth, dostępu do OpenAPI (`/rest/v1/`), `/auth/v1/admin/users` oraz pętli blokady w `resolve_login`.
+3. **Skrypt statyczny `scripts/api-audit.mjs` (`npm run test:api`)** — stała kontrola w CI (7 asercji `A1`–`A7` dla `supabase/schema.sql` i kodu `src/`).
+4. **Skan paczki release Androida** (`npx expo export -p android --no-minify --no-bytecode`) oraz repozytorium pod kątem wycieku sekretów (`service_role`, URI bazy, klucze prywatne).
+
+### Scenariusze macierzy autoryzacji
+
+| Scenariusz (Z8) | Co powinno się stać | Co dzieje się u nas (dowód) | Jak sprawdziliśmy |
+| :--- | :--- | :--- | :--- |
+| **Bez tokenu lub token zmieniony** | Odmowa `401`/`403` dla wszystkich zasobów chronionych; sfałszowany JWT odrzucony | **Po Z8:** wszystkie tabele (`X1`, `X2`), wszystkie chronione RPC (`X3`) i funkcje pomocnicze `is_admin()`, `mfa_satisfied()` (`X4`) zwracają `HTTP 401 42501` dla `anon` (`14/14 PASS`). Sfałszowany podpis JWT na `/rest/v1/profiles` zwraca `HTTP 401 PGRST301`. | `npm run test:idor` ([`po-migracji-anon.txt`](testy/idor/wyniki/po-migracji-anon.txt)) + sonda `fetch` z podmienionym JWT |
+| **Token A, obiekt konta B (BOLA / IDOR)** | Odczyt zwraca `0` wierszy; zapis/usunięcie odrzucone; RPC nie przyjmuje ID innego konta | Weryfikacja statyczna `schema.sql`: RLS filtruje `auth.uid()` na `profiles`, `accounts`, `transactions`; `REVOKE INSERT/UPDATE/DELETE` blokuje zapisy; `set_daily_limit` i `execute_transfer` odrzucają nadmiarowe parametry (`404 PGRST202`). **Do uruchomienia na żywo z parą kont `TEST_EMAIL` + `TEST2_EMAIL` bez 2FA** (`I1`–`I7`, `I9`–`I12`, `I15`–`I17`, `I23`). | [`scripts/idor-check.mjs`](../scripts/idor-check.mjs) + przegląd [`supabase/schema.sql`](../supabase/schema.sql) |
+| **Dodatkowe pole `role` w zapisie** | Próba nadpisania `role` w `profiles` albo `user_metadata` nie daje uprawnień admina | `PATCH /rest/v1/profiles` zablokowany przez `REVOKE UPDATE` (`I8`). `is_admin()` czyta wyłącznie `public.profiles.role`, a `handle_new_user()` zawsze wpisuje `'client'`, więc zmiana `user_metadata.role` nie zmienia `is_admin()` (`I21`). | Przegląd [`supabase/schema.sql:54-62`](../supabase/schema.sql#L54-L62), `:154`; testy `I8`, `I21` |
+| **Zbędne pola w odpowiedzi (API3)** | API nie ujawnia pól wrażliwych niewyświetlanych w aplikacji | `HomeScreen.tsx:59`, `:85`, `:105` używa jawnego `select(...)` bez `pesel` i `request_id`. **Uwaga rezydualna:** bezpośrednie `GET /rest/v1/profiles?select=*` z własnym JWT zwraca własny `pesel` (RLS filtruje wiersze, nie kolumny), a GoTrue zwraca `user_metadata.pesel` dla zalogowanego użytkownika (cudze dane niedostępne). | `npm run test:api` (`A6` PASS) + przegląd [`supabase/schema.sql`](../supabase/schema.sql) i [`docs/raport-sesje.md`](raport-sesje.md#L240) |
+| **Użytkownik → funkcja admina** | Zwykły klient i `anon` dostają `403` lub `0` wierszy, brak dostępu do `/auth/v1/admin/*` i `audit_logs` | `GET /auth/v1/admin/users` z kluczem `anon` zwraca `HTTP 403 not_admin`. `audit_logs` ma `SELECT` tylko dla `is_admin()` i od Z8 odebrany `INSERT/UPDATE/DELETE`. `is_admin()` zwraca `false` dla zwykłego konta (`I22`). | Sonda `fetch` na żywo + [`scripts/idor-check.mjs`](../scripts/idor-check.mjs) (`I13`, `I14`, `I20`, `I22`) |
+| **100 logowań w minutę** | Blokada po nadmiarze błędnych prób bez rozróżniania konta | Sonda na żywo na `POST /rest/v1/rpc/resolve_login` z fikcyjnym loginem: próby 1–4 zwracają `attempts_left: 4..1`, próby 5–6 zwracają `{"status": "locked", "retry_after": 900}`. Ograniczenie znane z Z6: bezpośrednie `/auth/v1/token` zależy wyłącznie od limitu IP Supabase (`150 / 5 min`). | Pętla 6 prób na żywo (`resolve_login`) + test `L2` z Z6 |
+| **Błędne dane → treść błędu** | Brak stack trace, zapytań SQL i wersji bazy w odpowiedziach | Sonda na żywo: uszkodzony JSON → `400 PGRST102 ("Empty or invalid json")`; nieistniejąca tabela → `404 PGRST205`; nieznany parametr RPC → `404 PGRST202` (bez SQL i stack trace, lecz w polu `hint` PostgREST podpowiada sygnaturę parametrów funkcji). | 4 sondy `fetch` na żywo na API Supabase |
+| **Swagger, stare `/v1`, testowe** | Dokumentacja OpenAPI niedostępna anonimowo; brak starych wersji i endpointów testowych | `GET /rest/v1/` z kluczem `anon` zwraca `HTTP 401 ("Only the service_role API key can be used for this endpoint.")`. Funkcja `lookup_email_by_client_number` usunięta (`404`, `L1`). | Sonda `GET /rest/v1/` na żywo + test `L1` |
+| **Sekrety w repo i paczce** | Brak `service_role`, haseł DB i kluczy prywatnych w repozytorium i paczce release | Skan repozytorium (`src/`, `App.tsx`, `app.json`, `supabase/`, `scripts/`) oraz paczki release (`index-8c2b9bab55a36a6730dc59de90bee183.js`, `4 018 802 B`, `737` modułów): wykryto wyłącznie 1 publiczny JWT (`role: "anon"`, `ref: "zxkkowtalnfmdjcmidmp"`), `postgres_uri: 0`, `private_key: 0`. Literały `service_role` (21) to wyłącznie komunikaty błędów wewnątrz SDK `@supabase/supabase-js`. | Skan wyeksportowanego bundla Androida + `npm run test:api` (`A7` PASS) |
+| **BaaS z pominięciem aplikacji** | Bezpośrednie zapytania REST/RPC z kluczem `anon` nie dają dostępu do danych ani zapisów | **Przed Z8:** `12/14 PASS` — tabele zwracały `HTTP 200` (0 wierszy), `X4-is_admin` i `X4-mfa_satisfied` były dostępne dla `anon` (`FAIL`), a `audit_logs` przyjmował `INSERT`. **Po Z8:** `14/14 PASS` — `X1`–`X4` zwracają `HTTP 401 42501`, zapisy do `audit_logs` odebrane (`REVOKE`). | Porównanie [`przed-migracja-anon.txt`](testy/idor/wyniki/przed-migracja-anon.txt) i [`po-migracji-anon.txt`](testy/idor/wyniki/po-migracji-anon.txt) |
+
+### Wyniki testów automatycznych (`scripts/idor-check.mjs` i `scripts/api-audit.mjs`)
+
+* **Przed migracją Z8 (testy anonimowe `X1`–`X4`):** `12/14 PASS` ([`docs/testy/idor/wyniki/przed-migracja-anon.txt`](testy/idor/wyniki/przed-migracja-anon.txt)) — `FAIL` na `X4-is_admin` i `X4-mfa_satisfied` (`HTTP 200`, `false`).
+* **Po migracji Z8 (testy anonimowe `X1`–`X4` na żywo, 2026-12-11):** `14/14 PASS` ([`docs/testy/idor/wyniki/po-migracji-anon.txt`](testy/idor/wyniki/po-migracji-anon.txt)) — wszystkie tabele i funkcje zwracają `HTTP 401 42501`.
+* **Kontrola statyczna schematu SQL i kodu (`npm run test:api`):** `7/7 PASS` (`A1`–`A7`).
+* **Testy między kontami A i B (`I1`–`I23`):** skrypt gotowy w [`scripts/idor-check.mjs`](../scripts/idor-check.mjs); do uruchomienia w środowisku z dwoma kontami testowymi bez Google Authenticator (`TEST_EMAIL` i `TEST2_EMAIL`).
+
+---
+
+## 1.3 Decyzje
+
+| Nr | Decyzja | Zmiana w kodzie | Dowód | Źródło |
+| :---: | :--- | :--- | :--- | :--- |
+| **1** | Zablokować bezpośrednie dopisywanie wpisów do dziennika audytu (`audit_logs`) przez klientów API; wpisy mogą tworzyć wyłącznie funkcje `SECURITY DEFINER` serwera. | Usunięto politykę `audit_logs_insert_all`; dodano `REVOKE INSERT, UPDATE, DELETE ON public.audit_logs FROM anon, authenticated` (`supabase/migrations/z8_kontrola_dostepu.sql:19-20`, `supabase/schema.sql:550`). | `npm run test:api` (`A3` PASS); przypadek `I13` w `scripts/idor-check.mjs`. | [OWASP-API] `API1`, [MASVS] `MASVS-AUTH-4` |
+| **2** | Utwardzić funkcję `is_admin()` przez `SET search_path = ''`, `STABLE` i odebranie `EXECUTE` rolom `PUBLIC` i `anon`. | `supabase/migrations/z8_kontrola_dostepu.sql:1-12`, `supabase/schema.sql:54-65`. | `X4-is_admin`: zmiana z `HTTP 200` (`przed-migracja-anon.txt`) na `HTTP 401 42501` (`po-migracji-anon.txt`). | [PG-SECDEF], [OWASP-API] `API5` |
+| **3** | Odebrać uprawnienie `EXECUTE` od `PUBLIC` i `anon` dla funkcji pomocniczej `mfa_satisfied()`. | `supabase/migrations/z8_kontrola_dostepu.sql:14-15`, `supabase/schema.sql:67-68`, `:197-198`. | `X4-mfa_satisfied`: zmiana z `HTTP 200` na `HTTP 401 42501` (`14/14 PASS`). | [OWASP-API] `API5`, [SB-RLS] |
+| **4** | Odebrać roli `anon` wszelkie uprawnienia do tabel z danymi w schemacie `public` jako drugą warstwę obrony (Defense in Depth przed RLS). | `REVOKE ALL ON public.profiles, public.accounts, public.transactions, public.audit_logs FROM anon` (`supabase/migrations/z8_kontrola_dostepu.sql:17`, `supabase/schema.sql:551`). | `X1-*`: zmiana z `HTTP 200 (wierszy: 0)` na `HTTP 401 42501` (`po-migracji-anon.txt`). | [SB-RLS], [OWASP-API] `API1` |
+| **5** | Walidować metadane rejestracji w triggerze `handle_new_user()` (`client_number`, `account_number` z prefiksem `10500099` i sumą kontrolną MOD 97), przycinać imię/nazwisko i ustawić `SET search_path = ''`. | `supabase/migrations/z8_kontrola_dostepu.sql:22-65`, `supabase/schema.sql:121-164`. | Przegląd kodu SQL + `npm run test:api` (`A4` PASS). | [OWASP-API] `API3`, [PG-SECDEF] |
+| **6** | Dodać automatyczną bramkę statyczną schematu SQL i API (`npm run test:api`) do pipeline’u GitHub Actions. | `scripts/api-audit.mjs`, `package.json:14`, `.github/workflows/network-security.yml:21`. | `npm run test:api`: `7/7 PASS` (`A1`–`A7`). | Praca w domu Z8 (`A`), [OWASP-API] |
+| **7** | Świadomie odnotować ograniczenia rezydualne do dalszej iteracji: pełne wyeliminowanie kolumny `pesel` z obiektu `profiles`/`user_metadata` (`API3`), `TEST_EMAIL`/`TEST2_EMAIL` w teście `I1`–`I23` oraz Auth Password Hook dla bezpośrednich żądań `/auth/v1/token` (`API4`). | Brak zmiany schematu na tym etapie — ujęte na liście otwartych problemów półmetka. | Sonda API i [`docs/arkusze/Z8-Backend i API.md`](arkusze/Z8-Backend%20i%20API.md#3-p%C3%B3%C5%82metek-otwarte-problemy-z-priorytetem). | [OWASP-API] `API3`, `API4` |

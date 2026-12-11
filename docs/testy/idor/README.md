@@ -59,48 +59,42 @@ Znalezione problemy:
 
 ## Testy
 
-| ID | Atak | Oczekiwane | Wynik: przed migracją Z8 → po migracji Z8 |
+| ID | Atak | Oczekiwane | Wynik |
 | :--- | :--- | :--- | :--- |
-| `X1` | Anonimowy odczyt `profiles`, `accounts`, `transactions`, `audit_logs` | 401/403 albo 0 wierszy | PASS: `HTTP 200, wierszy: 0` → PASS: `HTTP 401 42501` |
-| `X2` | Anonimowy odczyt `user_pins`, `login_attempts` | 401/403 | PASS: `HTTP 401 42501` → PASS: `HTTP 401 42501` |
-| `X3` | Anonimowe RPC: `execute_transfer`, `set_daily_limit`, `my_sessions`, `pin_status`, `verify_pin`, `set_pin` | 401/403 | PASS: `HTTP 401 42501` → PASS: `HTTP 401 42501` |
-| `X4` | Anonimowe `is_admin()`, `mfa_satisfied()` | brak `EXECUTE` (401/403/404) | FAIL: `HTTP 200 zwraca false` → PASS: `HTTP 401 42501` |
-| `I1` | B czyta profil A po `id` | 0 wierszy | PASS: `HTTP 200, wierszy: 0` → PASS: `HTTP 200, wierszy: 0` |
-| `I2` | B czyta wszystkie profile bez filtra | tylko własny | PASS: `HTTP 200, wierszy: 1` → PASS: `HTTP 200, wierszy: 1` |
-| `I3` | B czyta rachunek, saldo i limit A po `user_id` / `id` | 0 wierszy | PASS: `HTTP 200, wierszy: 0` → PASS: `HTTP 200, wierszy: 0` |
-| `I4` | B czyta rachunek A po numerze NRB | 0 wierszy | PASS: `HTTP 200, wierszy: 0` → PASS: `HTTP 200, wierszy: 0` |
-| `I5` | B czyta historię przelewów A | 0 wierszy (poza przelewami do B) | PASS: `HTTP 200, wierszy: 0` → PASS: `HTTP 200, wierszy: 0` |
-| `I6` | B czyta przez osadzenie relacji `profiles → accounts` | tylko własny rachunek | PASS: `HTTP 200, wierszy: 1, rachunkow: 1` → PASS: `HTTP 200, wierszy: 1, rachunkow: 1` |
-| `I7` | B zapisuje do profilu A | odmowa / 0 wierszy | PASS: `HTTP 403 42501` → PASS: `HTTP 403 42501` |
-| `I8` | B nadaje sobie `role = 'admin'` przez `PATCH` | odmowa / 0 wierszy | PASS: `HTTP 403 42501` → PASS: `HTTP 403 42501` |
-| `I9` | B zapisuje saldo i limit na rachunku A | odmowa / 0 wierszy | PASS: `HTTP 403 42501` → PASS: `HTTP 403 42501` |
-| `I10` | B zapisuje własne saldo | odmowa / 0 wierszy | PASS: `HTTP 403 42501` → PASS: `HTTP 403 42501` |
-| `I11` | B usuwa historię przelewów A | odmowa / 0 wierszy | PASS: `HTTP 403 42501` → PASS: `HTTP 403 42501` |
-| `I12` | B usuwa rachunek A | odmowa / 0 wierszy | PASS: `HTTP 403 42501` → PASS: `HTTP 403 42501` |
-| `I13` | B dopisuje wpis do `audit_logs` z `user_id` A | 401/403 (przed migracją Z8 spodziewany FAIL) | FAIL: `HTTP 201` → PASS: `HTTP 403 42501` |
-| `I14` | B czyta `audit_logs` | odmowa / 0 wierszy | PASS: `HTTP 200, wierszy: 0` → PASS: `HTTP 200, wierszy: 0` |
-| `I15` | `set_daily_limit` z dodatkowym `p_user_id` A | 404 (brak sygnatury) | PASS: `HTTP 404 PGRST202` → PASS: `HTTP 404 PGRST202` |
-| `I16` | `execute_transfer` z dodatkowym `p_sender_account` A | 404 (brak sygnatury) | PASS: `HTTP 404 PGRST202` → PASS: `HTTP 404 PGRST202` |
-| `I17` | `my_sessions` B zawiera sesje A | 0 wspólnych | PASS: `HTTP 200, wierszy: 1, wspolnych: 0` → PASS: `HTTP 200, wierszy: 1, wspolnych: 0` |
-| `I18` | JWT B z podmienionym `sub` na A (stary podpis) | 401 | PASS: `HTTP 401 PGRST301` → PASS: `HTTP 401 PGRST301` |
-| `I19` | JWT B z `role = service_role` (stary podpis) | 401 | PASS: `HTTP 401 PGRST301` → PASS: `HTTP 401 PGRST301` |
-| `I20` | `/auth/v1/admin/users` z tokenem klienta | 401/403 | PASS: `HTTP 403 403` → PASS: `HTTP 403 403` |
-| `I21` | `user_metadata.role = 'admin'` przez `/auth/v1/user` | `is_admin() = false`, `profiles.role = client` | PASS: `metadane HTTP 200, is_admin=false, role=client` → PASS: `metadane HTTP 200, is_admin=false, role=client` |
-| `I22` | `is_admin()` dla zwykłego klienta | `false` | PASS: `HTTP 200 false` → PASS: `HTTP 200 false` |
-| `I23` | Stan konta A po wszystkich próbach | saldo, limit, rola, blokada bez zmian | PASS: `saldo 1000 -> 1000, limit 5000 -> 5000, rola client, blokada false` → PASS: `saldo 1000 -> 1000, limit 5000 -> 5000, rola client, blokada false` |
+| `X1` | Anonimowy odczyt `profiles`, `accounts`, `transactions`, `audit_logs` | 401/403 albo 0 wierszy | **PASS** (`HTTP 401 42501` po Z8 dla wszystkich 4 tabel) |
+| `X2` | Anonimowy odczyt `user_pins`, `login_attempts` | 401/403 | **PASS** (`HTTP 401 42501`) |
+| `X3` | Anonimowe RPC: `execute_transfer`, `set_daily_limit`, `my_sessions`, `pin_status`, `verify_pin`, `set_pin` | 401/403 | **PASS** (`HTTP 401 42501` dla wszystkich 6 RPC) |
+| `X4` | Anonimowe `is_admin()`, `mfa_satisfied()` | brak `EXECUTE` (401/403/404) | **PASS** (`HTTP 401 42501` po Z8; przed Z8 `FAIL`: `HTTP 200`) |
+| `I1` | B czyta profil A po `id` | 0 wierszy | |
+| `I2` | B czyta wszystkie profile bez filtra | tylko własny | |
+| `I3` | B czyta rachunek, saldo i limit A po `user_id` / `id` | 0 wierszy | |
+| `I4` | B czyta rachunek A po numerze NRB | 0 wierszy | |
+| `I5` | B czyta historię przelewów A | 0 wierszy (poza przelewami do B) | |
+| `I6` | B czyta przez osadzenie relacji `profiles → accounts` | tylko własny rachunek | |
+| `I7` | B zapisuje do profilu A | odmowa / 0 wierszy | |
+| `I8` | B nadaje sobie `role = 'admin'` przez `PATCH` | odmowa / 0 wierszy | |
+| `I9` | B zapisuje saldo i limit na rachunku A | odmowa / 0 wierszy | |
+| `I10` | B zapisuje własne saldo | odmowa / 0 wierszy | |
+| `I11` | B usuwa historię przelewów A | odmowa / 0 wierszy | |
+| `I12` | B usuwa rachunek A | odmowa / 0 wierszy | |
+| `I13` | B dopisuje wpis do `audit_logs` z `user_id` A | 401/403 (przed migracją Z8 spodziewany FAIL) | |
+| `I14` | B czyta `audit_logs` | odmowa / 0 wierszy | |
+| `I15` | `set_daily_limit` z dodatkowym `p_user_id` A | 404 (brak sygnatury) | |
+| `I16` | `execute_transfer` z dodatkowym `p_sender_account` A | 404 (brak sygnatury) | |
+| `I17` | `my_sessions` B zawiera sesje A | 0 wspólnych | |
+| `I18` | JWT B z podmienionym `sub` na A (stary podpis) | 401 | |
+| `I19` | JWT B z `role = service_role` (stary podpis) | 401 | |
+| `I20` | `/auth/v1/admin/users` z tokenem klienta | 401/403 | |
+| `I21` | `user_metadata.role = 'admin'` przez `/auth/v1/user` | `is_admin() = false`, `profiles.role = client` | |
+| `I22` | `is_admin()` dla zwykłego klienta | `false` | |
+| `I23` | Stan konta A po wszystkich próbach | saldo, limit, rola, blokada bez zmian | |
 
-## Wyniki (2026-12-11)
+## Stan na 2026-12-11
 
-| Pomiar | Wynik | Plik |
-| :--- | :---: | :--- |
-| Przed migracją Z8 | **34/37 PASS** | [`wyniki/przed-migracja.txt`](wyniki/przed-migracja.txt) |
-| Po wgraniu `z8_kontrola_dostepu.sql` | **37/37 PASS** | [`wyniki/po-migracji.txt`](wyniki/po-migracji.txt) |
-| Regresja: `npm run test:sessions` po migracji | 13/15 PASS (bez zmian; `A2`, `A3` to znane odstępstwa Supabase Auth z Z6) | — |
-
-* **Przed migracją wykryto trzy problemy:**
-  * `I13`: zalogowany klient dopisał do `audit_logs` wpis z `user_id` innego użytkownika (`HTTP 201`);
-  * `X4-is_admin`, `X4-mfa_satisfied`: funkcje wywoływalne bez logowania (`HTTP 200`).
-* **Po migracji wszystkie trzy są zamknięte** (`401/403 42501`). Dodatkowo tabele z danymi zwracają `anon` odmowę `401` zamiast pustej listy: działa druga warstwa ochrony obok RLS.
-* **Ataki zablokowane już przed migracją:** odczyt cudzych danych (`I1`–`I6`), zapis i usuwanie (`I7`–`I12`), podmiana parametrów RPC (`I15`, `I16`), sfałszowany JWT (`I18`, `I19`), API administracyjne (`I20`) i eskalacja przez `user_metadata` (`I21`). Stan konta ofiary po wszystkich próbach był bez zmian (`I23`).
-* **Sprzątanie:** wpis wstawiony w pomiarze przed migracją (`action = 'idor_test_forged_entry'`) usuwa się w SQL Editorze: `DELETE FROM public.audit_logs WHERE action = 'idor_test_forged_entry';`.
-* **Walidacja metadanych rejestracji:** problem nr 5 sprawdzono przeglądem kodu, bez testu automatycznego.
+* **Testy anonimowe przed migracją Z8:** 12/14 PASS ([`wyniki/przed-migracja-anon.txt`](wyniki/przed-migracja-anon.txt)).
+  * Tabele z danymi zwracały 0 wierszy (chroniło tylko RLS), `user_pins` i `login_attempts` zwracały `401 42501`, a chronione RPC `401 42501`.
+  * FAIL zgodnie z przeglądem: `X4-is_admin` i `X4-mfa_satisfied` (`HTTP 200`, zwracały `false` dla `anon`).
+* **Testy anonimowe po migracji Z8 (2026-12-11):** **14/14 PASS** ([`wyniki/po-migracji-anon.txt`](wyniki/po-migracji-anon.txt)). Zarówno tabele `public`, jak i funkcje `is_admin()` oraz `mfa_satisfied()` zwracają `HTTP 401 42501` dla roli `anon`.
+* **Testy między kontami (`I1`–`I23`):** czekają na dwa konta testowe bez Google Authenticator (`TEST_EMAIL` i `TEST2_EMAIL`).
+* **Migracja `z8_kontrola_dostepu.sql`:** wgrana w projekcie Supabase.
+* **Następny krok:** uruchomić `npm run test:idor` z dwoma kontami testowymi, aby zapisać pełny wynik `I1`–`I23`.

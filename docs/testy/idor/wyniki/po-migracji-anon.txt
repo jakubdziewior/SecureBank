@@ -1,0 +1,46 @@
+PASS  X1-profiles  Anonimowy odczyt tabeli profiles
+      oczekiwane: odmowa (401/403) albo 0 wierszy
+      wynik:      HTTP 401 42501
+PASS  X1-accounts  Anonimowy odczyt tabeli accounts
+      oczekiwane: odmowa (401/403) albo 0 wierszy
+      wynik:      HTTP 401 42501
+PASS  X1-transactions  Anonimowy odczyt tabeli transactions
+      oczekiwane: odmowa (401/403) albo 0 wierszy
+      wynik:      HTTP 401 42501
+PASS  X1-audit_logs  Anonimowy odczyt tabeli audit_logs
+      oczekiwane: odmowa (401/403) albo 0 wierszy
+      wynik:      HTTP 401 42501
+PASS  X2-user_pins  Anonimowy odczyt tabeli user_pins
+      oczekiwane: odmowa (401/403)
+      wynik:      HTTP 401 42501
+PASS  X2-login_attempts  Anonimowy odczyt tabeli login_attempts
+      oczekiwane: odmowa (401/403)
+      wynik:      HTTP 401 42501
+PASS  X3-execute_transfer  Anonimowe wywolanie RPC execute_transfer
+      oczekiwane: odmowa (401/403)
+      wynik:      HTTP 401 42501
+PASS  X3-set_daily_limit  Anonimowe wywolanie RPC set_daily_limit
+      oczekiwane: odmowa (401/403)
+      wynik:      HTTP 401 42501
+PASS  X3-my_sessions  Anonimowe wywolanie RPC my_sessions
+      oczekiwane: odmowa (401/403)
+      wynik:      HTTP 401 42501
+PASS  X3-pin_status  Anonimowe wywolanie RPC pin_status
+      oczekiwane: odmowa (401/403)
+      wynik:      HTTP 401 42501
+PASS  X3-verify_pin  Anonimowe wywolanie RPC verify_pin
+      oczekiwane: odmowa (401/403)
+      wynik:      HTTP 401 42501
+PASS  X3-set_pin  Anonimowe wywolanie RPC set_pin
+      oczekiwane: odmowa (401/403)
+      wynik:      HTTP 401 42501
+PASS  X4-is_admin  Anonimowe wywolanie funkcji pomocniczej is_admin
+      oczekiwane: brak uprawnienia EXECUTE dla anon (401/403/404)
+      wynik:      HTTP 401 42501
+PASS  X4-mfa_satisfied  Anonimowe wywolanie funkcji pomocniczej mfa_satisfied
+      oczekiwane: brak uprawnienia EXECUTE dla anon (401/403/404)
+      wynik:      HTTP 401 42501
+
+Pominieto testy miedzy kontami: ustaw TEST_EMAIL/TEST_PASSWORD (ofiara) i TEST2_EMAIL/TEST2_PASSWORD (atakujacy), oba bez Google Authenticator.
+
+14/14 PASS
