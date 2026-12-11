@@ -1,0 +1,5 @@
+{"event": "start", "log": "c:\\Users\\malyw\\Documents\\PBL\\SecureBank\\docs\\testy\\mitm\\lab\\mitm-audit.jsonl", "time": "2026-11-27 08:14:31"}
+{"event": "tls_established_client", "sni": "zxkkowtalnfmdjcmidmp.supabase.co", "target": true, "time": "2026-11-27 08:14:40"}
+{"event": "decrypted_flow", "target": true, "method": "GET", "host": "zxkkowtalnfmdjcmidmp.supabase.co", "path": "/auth/v1/health", "status": 200, "secrets_visible": ["jwt"], "time": "2026-11-27 08:14:41"}
+{"event": "tls_failed_client", "sni": "zxkkowtalnfmdjcmidmp.supabase.co", "target": true, "error": "The client disconnected during the handshake. If this happens consistently for zxkkowtalnfmdjcmidmp.supabase.co, this may indicate that the client does not trust the proxy's certificate.", "time": "2026-11-27 08:14:41"}
+{"event": "tls_failed_client", "sni": "zxkkowtalnfmdjcmidmp.supabase.co", "target": true, "error": "The client disconnected during the handshake. If this happens consistently for zxkkowtalnfmdjcmidmp.supabase.co, this may indicate that the client does not trust the proxy's certificate.", "time": "2026-11-27 08:14:41"}

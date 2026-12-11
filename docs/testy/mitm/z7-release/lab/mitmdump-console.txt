@@ -1,0 +1,7 @@
+[08:07:13.834] [securebank] zapis do C:\Users\malyw\Documents\PBL\SecureBank\docs\testy\mitm\z7-release\lab\mitm-audit.jsonl
+[08:07:18.334] [securebank] ODSZYFROWANO (CEL) GET zxkkowtalnfmdjcmidmp.supabase.co/auth/v1/health -> sekrety: jwt
+127.0.0.1:63979: GET https://zxkkowtalnfmdjcmidmp.supabase.co/auth/v1/health
+              << 200 OK 107b
+[08:07:18.631] [securebank] KLIENT ODRZUCIL TLS (CEL): zxkkowtalnfmdjcmidmp.supabase.co :: The client disconnected during the handshake. If this happens consistently for zxkkowtalnfmdjcmidmp.supabase.co, this may indicate that the client does not trust the proxy's certificate.
+[08:07:19.038] [securebank] KLIENT ODRZUCIL TLS (CEL): zxkkowtalnfmdjcmidmp.supabase.co :: The client disconnected during the handshake. If this happens consistently for zxkkowtalnfmdjcmidmp.supabase.co, this may indicate that the client does not trust the proxy's certificate.
+[08:07:19.230] [securebank] KLIENT ODRZUCIL TLS (CEL): zxkkowtalnfmdjcmidmp.supabase.co :: The client disconnected during the handshake. If this happens consistently for zxkkowtalnfmdjcmidmp.supabase.co, this may indicate that the client does not trust the proxy's certificate.

@@ -1,0 +1,24 @@
+Skan paczki release Android pod katem adresow http://
+Data: 2026-12-09
+Polecenie: npx expo export -p android --no-minify --no-bytecode
+Paczka: _expo/static/js/android/index-a5c6041912f66547313039ec4e8a4749.js (4 MB, 737 modulow)
+Wyszukiwanie: grep -o 'http://[^ "'"'"']*' | sort | uniq -c
+
+Wystapienia i klasyfikacja:
+
+  2  http://localhost:8081/       react-native getDevServer i expo async-require getDevServer: stala FALLBACK
+                                  dla narzedzi deweloperskich (symbolikacja, ladowanie paczki z Metro).
+                                  W release paczka jest wbudowana w APK, a cleartextTrafficPermitted=false
+                                  i tak blokuje HTTP.
+  1  http://localhost:9999        @supabase/auth-js: domyslny GOTRUE_URL, nadpisywany adresem z createClient
+                                  (https://zxkkowtalnfmdjcmidmp.supabase.co/auth/v1).
+  1  'http://' (schemat)          expo-constants: budowanie adresu debuggerHost; w release debuggerHost = null.
+  1  "http://" (zamiana)          @supabase/realtime-js normalizeEndpoint: ws:// -> http:// tylko dla
+                                  adresu ws://; nasz adres jest https/wss, realtime nie jest uzywany.
+  1  http://www.w3.org/2000/svg   przestrzen nazw XML w generatorze SVG qrcode-generator (nie jest zapytaniem).
+  6  komentarze                   w3.org, opensource.org, d-project.com, denso-wave.com,
+                                  stackoverflow.com, msdn.microsoft.com - tresc komentarzy i licencji.
+
+Wynik: brak adresu http:// uzywanego jako cel zapytania sieciowego w kodzie aplikacji.
+Jedyny host produkcyjny z kodu aplikacji: https://zxkkowtalnfmdjcmidmp.supabase.co.
+Kontrola statyczna: npm run test:network -> 9/9 PASS (N1-N9, bez --live).

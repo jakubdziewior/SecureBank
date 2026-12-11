@@ -1,0 +1,19 @@
+==================================================
+TRYB: no-pinning - klient ufa CA proxy, bez przypinania (jak aplikacja bez ochrony / przegladarka z CA uzytkownika)
+CEL:  https://zxkkowtalnfmdjcmidmp.supabase.co/auth/v1/health przez proxy 127.0.0.1:8080
+TLS: zestawiony, wystawca certyfikatu serwera: mitmproxy (TLSv1.3)
+WYNIK: polaczenie udane, odpowiedz: HTTP/1.1 200 OK
+       naglowek Authorization z JWT przeszedl przez proxy w postaci jawnej dla proxy
+==================================================
+TRYB: pinned - klient ufa CA proxy, ale wymaga pinu SPKI (jak pin-set w network_security_config.xml)
+CEL:  https://zxkkowtalnfmdjcmidmp.supabase.co/auth/v1/health przez proxy 127.0.0.1:8080
+LANCUCH WIDZIANY PRZEZ KLIENTA:
+  supabase.co: bQvShZvned6m4laB89eOFNtRsivaRngtUqVbQUZ/H+A= (obcy)
+  mitmproxy: bQvShZvned6m4laB89eOFNtRsivaRngtUqVbQUZ/H+A= (obcy)
+WYNIK: POLACZENIE ZERWANE PRZEZ KLIENTA -  Certificate pinning failure: zaden klucz w lancuchu nie pasuje do pin-set
+       zadne dane zapytania (JWT, apikey) nie zostaly wyslane
+==================================================
+TRYB: system-only - klient ufa tylko certyfikatom systemowym (jak <certificates src="system"/> bez CA uzytkownika)
+CEL:  https://zxkkowtalnfmdjcmidmp.supabase.co/auth/v1/health przez proxy 127.0.0.1:8080
+WYNIK: POLACZENIE ZERWANE PRZEZ KLIENTA - UNABLE_TO_VERIFY_LEAF_SIGNATURE unable to verify the first certificate; if the root CA is installed locally, try running Node.js with --use-system-ca
+       zadne dane zapytania (JWT, apikey) nie zostaly wyslane

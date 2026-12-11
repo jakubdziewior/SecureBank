@@ -1,0 +1,4 @@
+[08:14:31.150] [securebank] zapis do c:\Users\malyw\Documents\PBL\SecureBank\docs\testy\mitm\lab\mitm-audit.jsonl
+[08:14:41.233] [securebank] ODSZYFROWANO (CEL) GET zxkkowtalnfmdjcmidmp.supabase.co/auth/v1/health -> sekrety: jwt
+127.0.0.1:63920: GET https://zxkkowtalnfmdjcmidmp.supabase.co/auth/v1/health
+              << 200 OK 107b
