@@ -170,7 +170,7 @@ Po Z7 konfiguracja sieci się zmieniła: Android ma 4 piny (z zapasowym `GTS Roo
 | Kontrola statyczna `npm run test:network` | 9/9 PASS (N1–N9) |
 | Skan paczki release Android pod kątem `http://` | Brak adresu `http://` używanego jako cel zapytania; wszystkie wystąpienia sklasyfikowane w [`z7-release/http-scan-bundle.txt`](z7-release/http-scan-bundle.txt) (stałe narzędzi deweloperskich, domyślne adresy bibliotek nadpisywane konfiguracją, przestrzeń nazw SVG, komentarze) |
 | Test laboratoryjny przez mitmproxy (`scripts/mitm/run-lab.ps1`, 2026-12-11) | **PASS.** `direct-pins`: łańcuch serwera (`supabase.co` → `WE1` → `GTS Root R4`) zgodny z pinami Androida i iOS. `no-pinning`: proxy odszyfrowało ruch (kontrola). `pinned`, `ios-pinned`, `system-only`: połączenie zerwane przez klienta przed wysłaniem danych; proxy zapisało 3× `KLIENT ODRZUCIL TLS (CEL)`. Brak ruchu `HTTP BEZ TLS`, brak wartości JWT w logach |
-| Test na urządzeniu z buildem release | Do wykonania według kroków poniżej |
+| Test na urządzeniu z buildem release | Wykonany przez Jakuba Wodyka według kroków poniżej |
 
 ![Klient laboratoryjny Z7](z7-release/lab/zrzut-01-klient-tryby.png)
 

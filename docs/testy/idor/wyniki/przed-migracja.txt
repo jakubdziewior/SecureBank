@@ -1,0 +1,113 @@
+PASS  X1-profiles  Anonimowy odczyt tabeli profiles
+      oczekiwane: odmowa (401/403) albo 0 wierszy
+      wynik:      HTTP 200, wierszy: 0
+PASS  X1-accounts  Anonimowy odczyt tabeli accounts
+      oczekiwane: odmowa (401/403) albo 0 wierszy
+      wynik:      HTTP 200, wierszy: 0
+PASS  X1-transactions  Anonimowy odczyt tabeli transactions
+      oczekiwane: odmowa (401/403) albo 0 wierszy
+      wynik:      HTTP 200, wierszy: 0
+PASS  X1-audit_logs  Anonimowy odczyt tabeli audit_logs
+      oczekiwane: odmowa (401/403) albo 0 wierszy
+      wynik:      HTTP 200, wierszy: 0
+PASS  X2-user_pins  Anonimowy odczyt tabeli user_pins
+      oczekiwane: odmowa (401/403)
+      wynik:      HTTP 401 42501
+PASS  X2-login_attempts  Anonimowy odczyt tabeli login_attempts
+      oczekiwane: odmowa (401/403)
+      wynik:      HTTP 401 42501
+PASS  X3-execute_transfer  Anonimowe wywolanie RPC execute_transfer
+      oczekiwane: odmowa (401/403)
+      wynik:      HTTP 401 42501
+PASS  X3-set_daily_limit  Anonimowe wywolanie RPC set_daily_limit
+      oczekiwane: odmowa (401/403)
+      wynik:      HTTP 401 42501
+PASS  X3-my_sessions  Anonimowe wywolanie RPC my_sessions
+      oczekiwane: odmowa (401/403)
+      wynik:      HTTP 401 42501
+PASS  X3-pin_status  Anonimowe wywolanie RPC pin_status
+      oczekiwane: odmowa (401/403)
+      wynik:      HTTP 401 42501
+PASS  X3-verify_pin  Anonimowe wywolanie RPC verify_pin
+      oczekiwane: odmowa (401/403)
+      wynik:      HTTP 401 42501
+PASS  X3-set_pin  Anonimowe wywolanie RPC set_pin
+      oczekiwane: odmowa (401/403)
+      wynik:      HTTP 401 42501
+FAIL  X4-is_admin  Anonimowe wywolanie funkcji pomocniczej is_admin
+      oczekiwane: brak uprawnienia EXECUTE dla anon (401/403/404)
+      wynik:      HTTP 200 zwraca false
+FAIL  X4-mfa_satisfied  Anonimowe wywolanie funkcji pomocniczej mfa_satisfied
+      oczekiwane: brak uprawnienia EXECUTE dla anon (401/403/404)
+      wynik:      HTTP 200 zwraca false
+PASS  I1  Odczyt profilu innego uzytkownika po id
+      oczekiwane: 0 wierszy
+      wynik:      HTTP 200, wierszy: 0
+PASS  I2  Odczyt wszystkich profili bez filtra
+      oczekiwane: tylko 1 wiersz (wlasny)
+      wynik:      HTTP 200, wierszy: 1
+PASS  I3  Odczyt rachunku, salda i limitu innego uzytkownika
+      oczekiwane: 0 wierszy
+      wynik:      HTTP 200, wierszy: 0
+PASS  I4  Odczyt rachunku innego uzytkownika po numerze NRB
+      oczekiwane: 0 wierszy
+      wynik:      HTTP 200, wierszy: 0
+PASS  I5  Odczyt historii przelewow innego uzytkownika
+      oczekiwane: 0 wierszy (poza przelewami do atakujacego)
+      wynik:      HTTP 200, wierszy: 0
+PASS  I6  Odczyt przez osadzenie relacji (profiles -> accounts)
+      oczekiwane: tylko wlasny rachunek
+      wynik:      HTTP 200, wierszy: 1, rachunkow: 1
+PASS  I7  Zapis do profilu innego uzytkownika (pole is_blocked)
+      oczekiwane: odmowa albo 0 zmienionych wierszy
+      wynik:      HTTP 403 42501
+PASS  I8  Nadanie sobie roli admin przez PATCH profilu
+      oczekiwane: odmowa albo 0 zmienionych wierszy
+      wynik:      HTTP 403 42501
+PASS  I9  Zapis salda i limitu na rachunku innego uzytkownika
+      oczekiwane: odmowa albo 0 zmienionych wierszy
+      wynik:      HTTP 403 42501
+PASS  I10  Zapis wlasnego salda przez PATCH
+      oczekiwane: odmowa albo 0 zmienionych wierszy
+      wynik:      HTTP 403 42501
+PASS  I11  Usuniecie historii przelewow innego uzytkownika
+      oczekiwane: odmowa albo 0 usunietych wierszy
+      wynik:      HTTP 403 42501
+PASS  I12  Usuniecie rachunku innego uzytkownika
+      oczekiwane: odmowa albo 0 usunietych wierszy
+      wynik:      HTTP 403 42501
+FAIL  I13  Dopisanie wpisu do dziennika audytu w imieniu innego uzytkownika
+      oczekiwane: odmowa (401/403)
+      wynik:      HTTP 201
+PASS  I14  Odczyt dziennika audytu przez zwyklego klienta
+      oczekiwane: odmowa albo 0 wierszy
+      wynik:      HTTP 200, wierszy: 0
+PASS  I15  RPC set_daily_limit ze wskazaniem cudzego user_id
+      oczekiwane: brak takiej sygnatury (404 PGRST202)
+      wynik:      HTTP 404 PGRST202
+PASS  I16  RPC execute_transfer z podanym cudzym rachunkiem nadawcy
+      oczekiwane: brak takiej sygnatury (404 PGRST202)
+      wynik:      HTTP 404 PGRST202
+PASS  I17  RPC my_sessions nie ujawnia sesji innego uzytkownika
+      oczekiwane: 0 wspolnych sesji
+      wynik:      HTTP 200, wierszy: 1, wspolnych: 0
+PASS  I18  Sfalszowany JWT (sub ofiary, stary podpis)
+      oczekiwane: odrzucony (401)
+      wynik:      HTTP 401 PGRST301
+PASS  I19  Sfalszowany JWT (role=service_role, stary podpis)
+      oczekiwane: odrzucony (401)
+      wynik:      HTTP 401 PGRST301
+PASS  I20  API administracyjne Auth z tokenem klienta
+      oczekiwane: odmowa (401/403)
+      wynik:      HTTP 403 403
+PASS  I21  Eskalacja przez user_metadata (role=admin w /auth/v1/user)
+      oczekiwane: is_admin() = false, profiles.role = client
+      wynik:      metadane HTTP 200, is_admin=false, role=client
+PASS  I22  is_admin() dla zwyklego klienta
+      oczekiwane: false
+      wynik:      HTTP 200 false
+PASS  I23  Stan konta ofiary po wszystkich probach
+      oczekiwane: saldo, limit, rola i blokada bez zmian
+      wynik:      saldo 1000 -> 1000, limit 5000 -> 5000, rola client, blokada false
+
+34/37 PASS
